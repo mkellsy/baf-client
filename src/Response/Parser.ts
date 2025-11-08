@@ -4,6 +4,8 @@
  */
 export abstract class Parser {
     private static fragment: Buffer = Buffer.alloc(0);
+    private static readonly MAX_FRAGMENT_SIZE = 65536; // 64KB max fragment size
+    private static readonly MAX_VARINT_LENGTH = 10; // Standard max varint length
 
     /**
      * Converts a number array to a hex binary array.
@@ -56,11 +58,12 @@ export abstract class Parser {
         let position = 0;
 
         while (index < data.length) {
-            if (data[index] === 0xdb && data[index + 1] === 0xdc) {
+            // Bounds check before accessing index + 1
+            if (index + 1 < data.length && data[index] === 0xdb && data[index + 1] === 0xdc) {
                 result[position++] = 0xc0;
 
                 index += 2;
-            } else if (data[index] === 0xdb && data[index + 1] === 0xdd) {
+            } else if (index + 1 < data.length && data[index] === 0xdb && data[index + 1] === 0xdd) {
                 result[position++] = 0xdb;
 
                 index += 2;
@@ -91,7 +94,8 @@ export abstract class Parser {
 
         const chunks: Buffer[] = [];
 
-        if (data[0] !== 0xc0 || (data[0] === 0xc0 && data[1] === 0xc0)) {
+        // Bounds check before accessing data[1]
+        if (data.length > 0 && (data[0] !== 0xc0 || (data.length > 1 && data[0] === 0xc0 && data[1] === 0xc0))) {
             index = data.indexOf(0xc0) + 1;
 
             if (Parser.fragment.length > 0) {
@@ -122,7 +126,15 @@ export abstract class Parser {
         }
 
         if (eof < data.length - 1) {
-            Parser.fragment = data.subarray(eof + 1);
+            const newFragment = data.subarray(eof + 1);
+
+            // Limit fragment size to prevent memory issues
+            if (newFragment.length <= Parser.MAX_FRAGMENT_SIZE) {
+                Parser.fragment = newFragment;
+            } else {
+                // Reset fragment if it exceeds max size
+                Parser.fragment = Buffer.from([]);
+            }
         } else {
             Parser.fragment = Buffer.from([]);
         }
@@ -154,7 +166,13 @@ export abstract class Parser {
 
         let remaining: number;
 
-        const results: Record<string, any> = {};
+        // Pre-initialize result structures to avoid object spreading in loops
+        const results: Record<string, any> = {
+            fan: { state: {} },
+            light: { state: {} },
+            sensor: { state: {} },
+            capabilities: {}
+        };
 
         [data, type, field] = Parser.deconstruct(data);
 
@@ -179,75 +197,33 @@ export abstract class Parser {
                             switch (field) {
                                 case 43: // fan on/auto state
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.fan = { ...results.fan };
-
-                                    results.fan.state = {
-                                        ...results.fan.state,
-                                        on: numeric >= 1,
-                                        auto: numeric === 2,
-                                    };
-
+                                    results.fan.state.on = numeric >= 1;
+                                    results.fan.state.auto = numeric === 2;
                                     break;
 
                                 case 44: // fan reverse state
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.fan = { ...results.fan };
-
-                                    results.fan.state = {
-                                        ...results.fan.state,
-                                        reverse: numeric === 1,
-                                    };
-
+                                    results.fan.state.reverse = numeric === 1;
                                     break;
 
                                 case 46: // fan rotation speed state
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.fan = { ...results.fan };
-
-                                    results.fan.state = {
-                                        ...results.fan.state,
-                                        speed: numeric,
-                                    };
-
+                                    results.fan.state.speed = numeric;
                                     break;
 
                                 case 58: // fan whoosh state
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.fan = { ...results.fan };
-
-                                    results.fan.state = {
-                                        ...results.fan.state,
-                                        whoosh: numeric === 1,
-                                    };
-
+                                    results.fan.state.whoosh = numeric === 1;
                                     break;
 
                                 case 65: // fan eco mode state
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.fan = { ...results.fan };
-
-                                    results.fan.state = {
-                                        ...results.fan.state,
-                                        eco: numeric === 1,
-                                    };
-
+                                    results.fan.state.eco = numeric === 1;
                                     break;
 
                                 case 66: // fan occupancy state
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.fan = { ...results.fan };
-
-                                    results.fan.state = {
-                                        ...results.fan.state,
-                                        occupancy: numeric === 1,
-                                    };
-
+                                    results.fan.state.occupancy = numeric === 1;
                                     break;
 
                                 case 67: // fan on means auto
@@ -256,99 +232,45 @@ export abstract class Parser {
 
                                 case 68: // light on/off/auto
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.light = { ...results.light };
-
-                                    results.light.state = {
-                                        ...results.light.state,
-                                        on: numeric >= 1,
-                                        auto: numeric === 2,
-                                    };
-
+                                    results.light.state.on = numeric >= 1;
+                                    results.light.state.auto = numeric === 2;
                                     break;
 
                                 case 69: // light brightness
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.light = { ...results.light };
-
-                                    results.light.state = {
-                                        ...results.light.state,
-                                        level: numeric,
-                                    };
-
+                                    results.light.state.level = numeric;
                                     break;
 
                                 case 71: // color temperature
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.light = { ...results.light };
-
-                                    results.light.state = {
-                                        ...results.light.state,
-                                        luminance: numeric,
-                                    };
-
+                                    results.light.state.luminance = numeric;
                                     break;
 
                                 case 77: // light dim to warm
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.light = { ...results.light };
-
-                                    results.light.state = {
-                                        ...results.light.state,
-                                        warm: numeric,
-                                    };
-
+                                    results.light.state.warm = numeric;
                                     break;
 
                                 case 82: // light selector light mode 0/all, 1/downlight, 2/uplight
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.light = {
-                                        ...results.light,
-                                        target: numeric === 2 ? "uplight" : "downlight",
-                                    };
-
+                                    results.light.target = numeric === 2 ? "uplight" : "downlight";
                                     break;
 
                                 case 86: // temperature sensor state
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.sensor = { ...results.sensor };
-
-                                    results.sensor.state = {
-                                        ...results.sensor.state,
-                                        temperature: numeric / 100,
-                                    };
-
+                                    results.sensor.state.temperature = numeric / 100;
                                     break;
 
                                 case 87: // humidity sensor state
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.sensor = { ...results.sensor };
-
-                                    results.sensor.state = {
-                                        ...results.sensor.state,
-                                        humidity: numeric / 100,
-                                    };
-
+                                    results.sensor.state.humidity = numeric / 100;
                                     break;
 
                                 /* istanbul ignore next */
                                 case 172: // uvc state
                                     [data, numeric] = Parser.getValue(data);
-
-                                    results.light = { ...results.light };
-
-                                    results.light = {
-                                        ...results.light,
-                                        target: "uvc",
-                                        on: numeric >= 1,
-                                    };
-
+                                    results.light.target = "uvc";
+                                    results.light.on = numeric >= 1;
                                     break;
 
                                 case 45: // fan speed as %
@@ -620,7 +542,10 @@ export abstract class Parser {
 
         const fields: number[] = [];
 
-        for (let index = 0; index < data.length; index++) {
+        // Limit iterations to prevent excessive loops with malformed data
+        const maxLength = Math.min(data.length, Parser.MAX_VARINT_LENGTH);
+
+        for (let index = 0; index < maxLength; index++) {
             if (data[index] & 0x80) {
                 fields.push(data[index] & 0x7f);
             } else {
@@ -645,7 +570,10 @@ export abstract class Parser {
 
         const fields: number[] = [];
 
-        for (let index = 0; index < data.length; index++) {
+        // Limit iterations to prevent excessive loops with malformed data
+        const maxLength = Math.min(data.length, Parser.MAX_VARINT_LENGTH);
+
+        for (let index = 0; index < maxLength; index++) {
             if (data[index] & 0x80) {
                 fields.push(data[index] & 0x7f);
             } else {
